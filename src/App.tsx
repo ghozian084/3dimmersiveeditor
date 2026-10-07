@@ -115,106 +115,120 @@ function SceneBackground() {
   return null;
 }
 
-function ARInteractionHandler({ selectedId, exportGroupRef, setObjects, isAR }: any) {
+// Touches that start on any element marked data-ui (toolbars, panels) never
+// manipulate the scene.
+const isUiTouch = (target: EventTarget | null) =>
+  target instanceof Element && target.closest('[data-ui]') !== null;
+
+function ARInteractionHandler({ selectedId, exportGroupRef, setObjects, isAR }: {
+  selectedId: string | null;
+  exportGroupRef: React.RefObject<THREE.Group | null>;
+  setObjects: React.Dispatch<React.SetStateAction<SceneObject[]>>;
+  isAR: boolean;
+}) {
   const { camera } = useThree();
-  const planeRef = useRef(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
-  const raycaster = useRef(new THREE.Raycaster());
-  const isDragging = useRef(false);
-  const initialPinchDistance = useRef<number | null>(null);
-  const initialScale = useRef<number | null>(null);
 
   useEffect(() => {
     if (!isAR || !selectedId) return;
-    
+
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const raycaster = new THREE.Raycaster();
+    const hit = new THREE.Vector3();
+    const dragOffset = new THREE.Vector3();
+    let gestureOnUi = false;
+    let isDragging = false;
+    let pinchStartDistance: number | null = null;
+    let pinchStartScale = 1;
+
+    const getSelected = () => exportGroupRef.current?.getObjectByName(selectedId);
+    const pinchDistance = (touches: TouchList) =>
+      Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+
+    // Intersects the finger ray with the horizontal plane at the object's height.
+    const projectTouch = (touch: Touch, obj: THREE.Object3D) => {
+      const ndc = new THREE.Vector2(
+        (touch.clientX / window.innerWidth) * 2 - 1,
+        -(touch.clientY / window.innerHeight) * 2 + 1
+      );
+      raycaster.setFromCamera(ndc, camera);
+      plane.setComponents(0, 1, 0, -obj.position.y);
+      return raycaster.ray.intersectPlane(plane, hit);
+    };
+
+    const commitTransform = (obj: THREE.Object3D) => {
+      setObjects(prev => prev.map(o => o.id === selectedId ? {
+        ...o,
+        position: [obj.position.x, obj.position.y, obj.position.z],
+        scale: [obj.scale.x, obj.scale.y, obj.scale.z]
+      } : o));
+    };
+
     const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 1) gestureOnUi = isUiTouch(e.target);
+      if (gestureOnUi) return;
+      const obj = getSelected();
+      if (!obj) return;
+
       if (e.touches.length === 1) {
-        isDragging.current = true;
+        // Keep the grab point under the finger instead of snapping the object to it.
+        isDragging = projectTouch(e.touches[0], obj) !== null;
+        if (isDragging) dragOffset.subVectors(obj.position, hit);
       } else if (e.touches.length === 2) {
-        isDragging.current = false;
-        const dx = e.touches[0].clientX - e.touches[1].clientX;
-        const dy = e.touches[0].clientY - e.touches[1].clientY;
-        initialPinchDistance.current = Math.sqrt(dx * dx + dy * dy);
-        
-        const obj = exportGroupRef.current?.getObjectByName(selectedId);
-        if (obj) {
-          initialScale.current = obj.scale.x;
-        }
+        isDragging = false;
+        pinchStartDistance = pinchDistance(e.touches);
+        pinchStartScale = obj.scale.x;
       }
     };
 
     const handleTouchMove = (e: TouchEvent) => {
-      // Check if the touch is on a UI element (e.g., buttons)
-      if ((e.target as HTMLElement).closest('button') || (e.target as HTMLElement).closest('header') || (e.target as HTMLElement).closest('.custom-scrollbar')) {
-        return;
-      }
+      if (gestureOnUi) return;
+      const obj = getSelected();
+      if (!obj) return;
 
-      if (e.touches.length === 1 && isDragging.current) {
-        const touch = e.touches[0];
-        const x = (touch.clientX / window.innerWidth) * 2 - 1;
-        const y = -(touch.clientY / window.innerHeight) * 2 + 1;
-        
-        raycaster.current.setFromCamera(new THREE.Vector2(x, y), camera);
-        
-        const obj = exportGroupRef.current?.getObjectByName(selectedId);
-        if (obj) {
-          planeRef.current.setComponents(0, 1, 0, -obj.position.y);
-          const target = new THREE.Vector3();
-          raycaster.current.ray.intersectPlane(planeRef.current, target);
-          if (target) {
-            obj.position.copy(target);
-          }
+      if (e.touches.length === 1 && isDragging) {
+        e.preventDefault();
+        if (projectTouch(e.touches[0], obj)) {
+          obj.position.set(hit.x + dragOffset.x, obj.position.y, hit.z + dragOffset.z);
         }
-      } else if (e.touches.length === 2 && initialPinchDistance.current !== null && initialScale.current !== null) {
-        const dx = e.touches[0].clientX - e.touches[1].clientX;
-        const dy = e.touches[0].clientY - e.touches[1].clientY;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        
-        const scaleFactor = distance / initialPinchDistance.current;
-        const newScale = Math.max(0.1, initialScale.current * scaleFactor);
-        
-        const obj = exportGroupRef.current?.getObjectByName(selectedId);
-        if (obj) {
-          obj.scale.set(newScale, newScale, newScale);
-        }
+      } else if (e.touches.length === 2 && pinchStartDistance) {
+        e.preventDefault();
+        const scale = Math.max(0.1, pinchStartScale * (pinchDistance(e.touches) / pinchStartDistance));
+        obj.scale.setScalar(scale);
       }
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2) {
-        if (initialPinchDistance.current !== null) {
-          // Pinch ended
-          initialPinchDistance.current = null;
-          const obj = exportGroupRef.current?.getObjectByName(selectedId);
-          if (obj) {
-            setObjects((prev: any[]) => prev.map((o: any) => o.id === selectedId ? { ...o, scale: [obj.scale.x, obj.scale.y, obj.scale.z] } : o));
-          }
+      if (e.touches.length > 0) {
+        // Pinch ended with one finger left: don't start dragging mid-gesture.
+        if (pinchStartDistance !== null && e.touches.length < 2) {
+          pinchStartDistance = null;
+          const obj = getSelected();
+          if (obj) commitTransform(obj);
         }
+        return;
       }
-      
-      if (e.touches.length === 0) {
-        if (isDragging.current) {
-          isDragging.current = false;
-          const obj = exportGroupRef.current?.getObjectByName(selectedId);
-          if (obj) {
-            setObjects((prev: any[]) => prev.map((o: any) => o.id === selectedId ? { ...o, position: [obj.position.x, obj.position.y, obj.position.z] } : o));
-          }
-        }
+
+      const obj = getSelected();
+      if (!gestureOnUi && obj && (isDragging || pinchStartDistance !== null)) {
+        commitTransform(obj);
       }
+      isDragging = false;
+      pinchStartDistance = null;
+      gestureOnUi = false;
     };
 
     const domOverlay = document.getElementById('root');
-    if (domOverlay) {
-      domOverlay.addEventListener('touchstart', handleTouchStart, { passive: true });
-      domOverlay.addEventListener('touchmove', handleTouchMove, { passive: false });
-      domOverlay.addEventListener('touchend', handleTouchEnd);
-      domOverlay.addEventListener('touchcancel', handleTouchEnd);
-      return () => {
-        domOverlay.removeEventListener('touchstart', handleTouchStart);
-        domOverlay.removeEventListener('touchmove', handleTouchMove);
-        domOverlay.removeEventListener('touchend', handleTouchEnd);
-        domOverlay.removeEventListener('touchcancel', handleTouchEnd);
-      };
-    }
+    if (!domOverlay) return;
+    domOverlay.addEventListener('touchstart', handleTouchStart, { passive: true });
+    domOverlay.addEventListener('touchmove', handleTouchMove, { passive: false });
+    domOverlay.addEventListener('touchend', handleTouchEnd);
+    domOverlay.addEventListener('touchcancel', handleTouchEnd);
+    return () => {
+      domOverlay.removeEventListener('touchstart', handleTouchStart);
+      domOverlay.removeEventListener('touchmove', handleTouchMove);
+      domOverlay.removeEventListener('touchend', handleTouchEnd);
+      domOverlay.removeEventListener('touchcancel', handleTouchEnd);
+    };
   }, [isAR, selectedId, camera, setObjects, exportGroupRef]);
 
   return null;
@@ -370,6 +384,7 @@ export default function App() {
     <div className="w-screen h-screen text-white overflow-hidden flex flex-col font-sans bg-transparent touch-none">
       {/* Top Bar */}
       <header 
+        data-ui
         className="h-14 sm:h-16 border-b border-white/10 bg-zinc-900/80 backdrop-blur-md flex items-center justify-between px-3 sm:px-6 z-20 relative"
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
@@ -399,13 +414,14 @@ export default function App() {
           </button>
           <button onClick={() => {
             if (isAR) {
-              (window as any).currentXRSession?.end();
+              store.getState().session?.end();
             } else {
-              store.enterAR().then(session => {
-                if (session) {
-                  (window as any).currentXRSession = session;
-                }
-              }).catch(err => setErrorMsg("AR is not supported on this device. " + err.message));
+              store.enterAR().catch((err: Error) => {
+                const reason = err?.name === 'NotSupportedError'
+                  ? 'AR is not supported on this device or browser.'
+                  : `Could not start AR: ${err?.message ?? 'unknown error'}`;
+                setErrorMsg(reason);
+              });
             }
           }} className="flex items-center gap-1.5 sm:gap-2 px-3 py-2 sm:px-4 sm:py-2 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-xs sm:text-sm font-bold shadow-lg shadow-emerald-500/20 transition-colors">
             <Glasses className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> <span className="hidden sm:inline">{isAR ? 'Exit AR' : 'Enter AR'}</span><span className="sm:hidden">{isAR ? 'Exit' : 'AR'}</span>
@@ -417,7 +433,7 @@ export default function App() {
       </header>
 
       {errorMsg && (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 bg-red-500/90 text-white px-6 py-3 rounded-xl shadow-2xl z-50 flex items-center gap-3 backdrop-blur-md border border-red-400/50">
+        <div data-ui className="absolute top-20 left-1/2 -translate-x-1/2 bg-red-500/90 text-white px-6 py-3 rounded-xl shadow-2xl z-50 flex items-center gap-3 backdrop-blur-md border border-red-400/50">
           <span className="text-sm font-medium">{errorMsg}</span>
           <button onClick={() => setErrorMsg(null)} className="p-1 hover:bg-white/20 rounded-lg transition-colors">
             <Trash2 className="w-4 h-4" />
@@ -428,6 +444,7 @@ export default function App() {
       <div className="flex-1 relative">
         {/* Left Toolbar - Transform Modes */}
         <div 
+          data-ui
           className="absolute left-2 sm:left-6 top-1/2 -translate-y-1/2 flex flex-col gap-1 sm:gap-2 bg-zinc-900/80 backdrop-blur-md p-1.5 sm:p-2 rounded-2xl border border-white/10 z-10"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
@@ -445,6 +462,7 @@ export default function App() {
 
         {/* Bottom Toolbar - Add Shapes */}
         <div 
+          data-ui
           className="absolute bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-1 sm:gap-2 bg-zinc-900/80 backdrop-blur-md p-1.5 sm:p-2 rounded-2xl border border-white/10 z-10 w-[90%] sm:w-auto overflow-x-auto custom-scrollbar"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
@@ -465,6 +483,7 @@ export default function App() {
 
         {/* Right Panel - Scene Graph & Properties */}
         <div 
+          data-ui
           className={`absolute right-2 sm:right-6 top-16 sm:top-6 w-56 sm:w-64 max-h-[calc(100vh-8rem)] flex flex-col bg-zinc-900/90 backdrop-blur-md border border-white/10 rounded-2xl p-4 sm:p-5 z-20 shadow-2xl overflow-y-auto custom-scrollbar transition-transform duration-300 ${isSceneGraphOpen ? 'translate-x-0' : 'translate-x-[150%] md:translate-x-0'}`}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
