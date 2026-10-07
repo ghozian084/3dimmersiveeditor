@@ -1,20 +1,27 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Alhazed 3D Immersive Lab
 
-# Run and deploy your AI Studio app
+A browser-based 3D editor with WebXR AR support, built with React, React Three Fiber and `@react-three/xr`.
 
-This contains everything you need to run your app locally.
+View the app in AI Studio: https://ai.studio/apps/3c13c706-78ee-4689-a104-3532c4cae0a4
 
-View your app in AI Studio: https://ai.studio/apps/3c13c706-78ee-4689-a104-3532c4cae0a4
+## Features
 
-## Run Locally
+- Add primitive shapes (cuboid, sphere, prism, pyramid) and edit their shape, color and opacity
+- Move, rotate and scale objects with a transform gizmo
+- Import `.glb` models (or `.gltf` with embedded resources) and export the scene as `scene.glb`
+- AR mode (WebXR `immersive-ar`) with hit-test reticle placement, one-finger drag and pinch-to-scale
 
-**Prerequisites:**  Node.js
+## Run locally
 
+**Prerequisites:** Node.js
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+1. Install dependencies: `npm install`
+2. Start the dev server: `npm run dev` (http://localhost:3000)
+3. Typecheck: `npm run lint` · Production build: `npm run build`
+
+AR requires a WebXR-capable browser (e.g. Chrome on Android with ARCore) and a secure context (HTTPS or `localhost`).
+
+## Firestore
+
+`firestore.rules` holds the security rules for the Firebase project. Admin access comes from an `admin` custom claim,
+the verified bootstrap email, or a `role: 'admin'` field on `/users/{uid}` that only existing admins can set.
