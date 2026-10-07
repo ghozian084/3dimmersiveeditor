@@ -197,6 +197,32 @@ function ARInteractionHandler({ selectedId, exportGroupRef, setObjects, isAR }: 
   return null;
 }
 
+// Resolves the selected Object3D after the scene has committed, so newly
+// added or imported objects get a gizmo immediately.
+function SelectionGizmo({ selectedId, groupRef, mode, sceneKey, onTransformEnd }: {
+  selectedId: string | null;
+  groupRef: React.RefObject<THREE.Group | null>;
+  mode: TransformMode;
+  sceneKey: string;
+  onTransformEnd: (obj: THREE.Object3D) => void;
+}) {
+  const [target, setTarget] = useState<THREE.Object3D | null>(null);
+
+  useEffect(() => {
+    setTarget(selectedId ? groupRef.current?.getObjectByName(selectedId) ?? null : null);
+  }, [selectedId, groupRef, sceneKey]);
+
+  if (!target) return null;
+
+  return (
+    <TransformControls
+      object={target}
+      mode={mode}
+      onMouseUp={() => onTransformEnd(target)}
+    />
+  );
+}
+
 export default function App() {
   const xrMode = useStore(store, (state: any) => state.mode);
   const isAR = xrMode === 'immersive-ar';
@@ -588,25 +614,19 @@ export default function App() {
               ))}
             </group>
 
-            {selectedId && exportGroupRef.current?.getObjectByName(selectedId) && !isAR && (
-              <TransformControls
-                object={exportGroupRef.current.getObjectByName(selectedId)}
+            {!isAR && (
+              <SelectionGizmo
+                selectedId={selectedId}
+                groupRef={exportGroupRef}
                 mode={transformMode}
-                onMouseUp={(e) => {
-                  const obj = exportGroupRef.current?.getObjectByName(selectedId);
-                  if (obj) {
-                    setObjects(prev => prev.map(o => {
-                      if (o.id === selectedId) {
-                        return {
-                          ...o,
-                          position: [obj.position.x, obj.position.y, obj.position.z],
-                          rotation: [obj.rotation.x, obj.rotation.y, obj.rotation.z],
-                          scale: [obj.scale.x, obj.scale.y, obj.scale.z]
-                        };
-                      }
-                      return o;
-                    }));
-                  }
+                sceneKey={[...objects, ...importedModels].map(o => o.id).join(',')}
+                onTransformEnd={(obj) => {
+                  setObjects(prev => prev.map(o => o.id === obj.name ? {
+                    ...o,
+                    position: [obj.position.x, obj.position.y, obj.position.z],
+                    rotation: [obj.rotation.x, obj.rotation.y, obj.rotation.z],
+                    scale: [obj.scale.x, obj.scale.y, obj.scale.z]
+                  } : o));
                 }}
               />
             )}
