@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { Component, Suspense, useState, useRef, useEffect } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls, TransformControls, Environment, Grid, ContactShadows } from '@react-three/drei';
 import { XR, createXRStore, useXR, useXRHitTest } from '@react-three/xr';
@@ -35,6 +35,24 @@ interface SceneObject {
 interface ImportedModel {
   id: string;
   scene: THREE.Group;
+}
+
+// The HDR environment is fetched from a CDN; if that fails (offline, blocked
+// network) keep the editor running with the scene lights only.
+class OptionalAsset extends Component<{ children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.warn('Optional scene asset failed to load:', error);
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
 // Frees GPU memory held by a loaded model's geometries, materials and textures.
@@ -637,7 +655,11 @@ export default function App() {
             <SceneBackground />
             <ambientLight intensity={0.5} />
             <directionalLight position={[10, 10, 5]} intensity={1} castShadow />
-            <Environment preset="city" />
+            <OptionalAsset>
+              <Suspense fallback={null}>
+                <Environment preset="city" />
+              </Suspense>
+            </OptionalAsset>
             
             <EnvironmentElements />
 
