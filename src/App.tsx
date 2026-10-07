@@ -5,7 +5,7 @@ import { XR, createXRStore, useXR, useXRHitTest } from '@react-three/xr';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { Box, Circle, Triangle, Cone, Move, RotateCcw, Maximize, Minimize, Download, Upload, Palette, Trash2, Glasses, Layers, SlidersHorizontal, Shapes } from 'lucide-react';
+import { Box, Circle, Triangle, Cone, Move, RotateCcw, Maximize, Minimize, Download, Upload, Palette, Trash2, Glasses, Layers, SlidersHorizontal, Shapes, X } from 'lucide-react';
 import { useStore } from 'zustand';
 
 const store = createXRStore({
@@ -261,7 +261,7 @@ function SelectionGizmo({ selectedId, groupRef, mode, sceneKey, onTransformEnd }
 }
 
 export default function App() {
-  const xrMode = useStore(store, (state: any) => state.mode);
+  const xrMode = useStore(store, (state) => state.mode);
   const isAR = xrMode === 'immersive-ar';
 
   const [objects, setObjects] = useState<SceneObject[]>([]);
@@ -435,8 +435,8 @@ export default function App() {
       {errorMsg && (
         <div data-ui className="absolute top-20 left-1/2 -translate-x-1/2 bg-red-500/90 text-white px-6 py-3 rounded-xl shadow-2xl z-50 flex items-center gap-3 backdrop-blur-md border border-red-400/50">
           <span className="text-sm font-medium">{errorMsg}</span>
-          <button onClick={() => setErrorMsg(null)} className="p-1 hover:bg-white/20 rounded-lg transition-colors">
-            <Trash2 className="w-4 h-4" />
+          <button onClick={() => setErrorMsg(null)} className="p-1 hover:bg-white/20 rounded-lg transition-colors" aria-label="Dismiss error">
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
@@ -628,6 +628,7 @@ export default function App() {
 
         {/* 3D Canvas */}
         <Canvas 
+          shadows
           camera={{ position: [5, 5, 5], fov: 50 }} 
           onPointerMissed={() => setSelectedId(null)}
         >
@@ -664,7 +665,14 @@ export default function App() {
                   {obj.type === 'sphere' && <sphereGeometry args={[0.6, 32, 32]} />}
                   {obj.type === 'prism' && <cylinderGeometry args={[0.6, 0.6, 1, 3]} />}
                   {obj.type === 'pyramid' && <cylinderGeometry args={[0, 0.7, 1, 4]} />}
-                  <meshStandardMaterial color={obj.color} roughness={0.2} metalness={0.1} transparent={true} opacity={obj.opacity ?? 1} />
+                  <meshStandardMaterial
+                    color={obj.color}
+                    roughness={0.2}
+                    metalness={0.1}
+                    transparent={(obj.opacity ?? 1) < 1}
+                    depthWrite={(obj.opacity ?? 1) >= 1}
+                    opacity={obj.opacity ?? 1}
+                  />
                 </mesh>
               ))}
 
