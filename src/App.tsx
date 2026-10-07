@@ -5,7 +5,7 @@ import { XR, createXRStore, useXR, useXRHitTest } from '@react-three/xr';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { Box, Circle, Triangle, Cone, Move, RotateCcw, Maximize, Minimize, Download, Upload, Palette, Trash2, Glasses, Layers, SlidersHorizontal } from 'lucide-react';
+import { Box, Circle, Triangle, Cone, Move, RotateCcw, Maximize, Minimize, Download, Upload, Palette, Trash2, Glasses, Layers, SlidersHorizontal, Shapes } from 'lucide-react';
 import { useStore } from 'zustand';
 
 const store = createXRStore({
@@ -14,6 +14,13 @@ const store = createXRStore({
 
 type ShapeType = 'cuboid' | 'sphere' | 'prism' | 'pyramid';
 type TransformMode = 'translate' | 'rotate' | 'scale';
+
+const SHAPES: { type: ShapeType; icon: typeof Box }[] = [
+  { type: 'cuboid', icon: Box },
+  { type: 'sphere', icon: Circle },
+  { type: 'prism', icon: Triangle },
+  { type: 'pyramid', icon: Cone },
+];
 
 interface SceneObject {
   id: string;
@@ -259,41 +266,41 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const reticlePosRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 0.5, 0));
 
-  const handleShapeClick = (type: ShapeType) => {
-    if (selectedId && objects.some(o => o.id === selectedId)) {
-      setObjects(objects.map(o => o.id === selectedId ? { ...o, type } : o));
-    } else {
-      const position: [number, number, number] = isAR 
-        ? [reticlePosRef.current.x, reticlePosRef.current.y + 0.5, reticlePosRef.current.z]
-        : [0, 0.5, 0];
+  const addShape = (type: ShapeType) => {
+    const position: [number, number, number] = isAR
+      ? [reticlePosRef.current.x, reticlePosRef.current.y + 0.5, reticlePosRef.current.z]
+      : [0, 0.5, 0];
 
-      const newObj: SceneObject = {
-        id: Date.now().toString(),
-        type,
-        position,
-        rotation: [0, 0, 0],
-        scale: [1, 1, 1],
-        color: '#4285F4',
-        opacity: 1
-      };
-      setObjects([...objects, newObj]);
-      setSelectedId(newObj.id);
-    }
+    const newObj: SceneObject = {
+      id: crypto.randomUUID(),
+      type,
+      position,
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+      color: '#4285F4',
+      opacity: 1
+    };
+    setObjects(prev => [...prev, newObj]);
+    setSelectedId(newObj.id);
+  };
+
+  const updateSelectedType = (type: ShapeType) => {
+    setObjects(prev => prev.map(o => o.id === selectedId ? { ...o, type } : o));
   };
 
   const deleteSelected = () => {
     if (!selectedId) return;
-    setObjects(objects.filter(o => o.id !== selectedId));
+    setObjects(prev => prev.filter(o => o.id !== selectedId));
     setImportedModels(importedModels.filter(m => m.id !== selectedId));
     setSelectedId(null);
   };
 
   const updateSelectedColor = (color: string) => {
-    setObjects(objects.map(o => o.id === selectedId ? { ...o, color } : o));
+    setObjects(prev => prev.map(o => o.id === selectedId ? { ...o, color } : o));
   };
 
   const updateSelectedOpacity = (opacity: number) => {
-    setObjects(objects.map(o => o.id === selectedId ? { ...o, opacity } : o));
+    setObjects(prev => prev.map(o => o.id === selectedId ? { ...o, opacity } : o));
   };
 
   const handleExport = () => {
@@ -421,16 +428,16 @@ export default function App() {
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
-          <button onClick={() => handleShapeClick('cuboid')} className="flex items-center justify-center gap-2 p-2 sm:px-4 sm:py-2 hover:bg-white/10 rounded-xl transition-colors text-sm font-medium flex-1 sm:flex-none min-w-[3rem]">
+          <button onClick={() => addShape('cuboid')} className="flex items-center justify-center gap-2 p-2 sm:px-4 sm:py-2 hover:bg-white/10 rounded-xl transition-colors text-sm font-medium flex-1 sm:flex-none min-w-[3rem]">
             <Box className="w-5 h-5 sm:w-4 sm:h-4 text-blue-400" /> <span className="hidden sm:inline">Cuboid</span>
           </button>
-          <button onClick={() => handleShapeClick('sphere')} className="flex items-center justify-center gap-2 p-2 sm:px-4 sm:py-2 hover:bg-white/10 rounded-xl transition-colors text-sm font-medium flex-1 sm:flex-none min-w-[3rem]">
+          <button onClick={() => addShape('sphere')} className="flex items-center justify-center gap-2 p-2 sm:px-4 sm:py-2 hover:bg-white/10 rounded-xl transition-colors text-sm font-medium flex-1 sm:flex-none min-w-[3rem]">
             <Circle className="w-5 h-5 sm:w-4 sm:h-4 text-red-400" /> <span className="hidden sm:inline">Sphere</span>
           </button>
-          <button onClick={() => handleShapeClick('prism')} className="flex items-center justify-center gap-2 p-2 sm:px-4 sm:py-2 hover:bg-white/10 rounded-xl transition-colors text-sm font-medium flex-1 sm:flex-none min-w-[3rem]">
+          <button onClick={() => addShape('prism')} className="flex items-center justify-center gap-2 p-2 sm:px-4 sm:py-2 hover:bg-white/10 rounded-xl transition-colors text-sm font-medium flex-1 sm:flex-none min-w-[3rem]">
             <Triangle className="w-5 h-5 sm:w-4 sm:h-4 text-green-400" /> <span className="hidden sm:inline">Prism</span>
           </button>
-          <button onClick={() => handleShapeClick('pyramid')} className="flex items-center justify-center gap-2 p-2 sm:px-4 sm:py-2 hover:bg-white/10 rounded-xl transition-colors text-sm font-medium flex-1 sm:flex-none min-w-[3rem]">
+          <button onClick={() => addShape('pyramid')} className="flex items-center justify-center gap-2 p-2 sm:px-4 sm:py-2 hover:bg-white/10 rounded-xl transition-colors text-sm font-medium flex-1 sm:flex-none min-w-[3rem]">
             <Cone className="w-5 h-5 sm:w-4 sm:h-4 text-yellow-400" /> <span className="hidden sm:inline">Pyramid</span>
           </button>
         </div>
@@ -485,6 +492,27 @@ export default function App() {
             <div className="pt-6 border-t border-white/10">
               <h3 className="text-sm font-bold uppercase tracking-wider text-zinc-500 mb-4">Properties</h3>
               
+              {selectedObject && (
+                <div className="space-y-3 mb-6">
+                  <label className="text-xs text-zinc-400 flex items-center gap-2">
+                    <Shapes className="w-4 h-4" /> Shape
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {SHAPES.map(({ type, icon: Icon }) => (
+                      <button
+                        key={type}
+                        onClick={() => updateSelectedType(type)}
+                        className={`flex items-center justify-center p-2 rounded-lg border transition-colors ${selectedObject.type === type ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : 'hover:bg-white/5 text-zinc-300 border-white/10'}`}
+                        title={type}
+                        aria-label={`Change shape to ${type}`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {selectedObject && (
                 <div className="space-y-3 mb-6">
                   <label className="text-xs text-zinc-400 flex items-center gap-2">
