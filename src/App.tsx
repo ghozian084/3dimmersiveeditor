@@ -37,6 +37,22 @@ interface ImportedModel {
   scene: THREE.Group;
 }
 
+// Frees GPU memory held by a loaded model's geometries, materials and textures.
+function disposeObject(root: THREE.Object3D) {
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry?.dispose();
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    materials.forEach((material) => {
+      Object.values(material).forEach((value) => {
+        if (value instanceof THREE.Texture) value.dispose();
+      });
+      material.dispose();
+    });
+  });
+}
+
 function Reticle({ onUpdatePosition }: { onUpdatePosition: (pos: THREE.Vector3) => void }) {
   const reticleRef = useRef<THREE.Group>(null);
   const isAR = useXR((state) => state.mode === 'immersive-ar');
@@ -290,8 +306,10 @@ export default function App() {
 
   const deleteSelected = () => {
     if (!selectedId) return;
+    const imported = importedModels.find(m => m.id === selectedId);
+    if (imported) disposeObject(imported.scene);
     setObjects(prev => prev.filter(o => o.id !== selectedId));
-    setImportedModels(importedModels.filter(m => m.id !== selectedId));
+    setImportedModels(prev => prev.filter(m => m.id !== selectedId));
     setSelectedId(null);
   };
 
@@ -309,37 +327,40 @@ export default function App() {
     exporter.parse(
       exportGroupRef.current,
       (gltf) => {
-        const blob = new Blob([gltf as ArrayBuffer], { type: 'application/octet-stream' });
+        const blob = new Blob([gltf as ArrayBuffer], { type: 'model/gltf-binary' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
         link.download = 'scene.glb';
         link.click();
-        URL.revokeObjectURL(url);
+        // Revoking synchronously can cancel the download in Safari/Firefox.
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
       },
-      (error) => console.error('Export failed:', error),
+      (error) => {
+        console.error('Export failed:', error);
+        setErrorMsg('Export failed. Please try again.');
+      },
       { binary: true }
     );
   };
 
-  const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const contents = event.target?.result;
-      if (contents) {
-        const loader = new GLTFLoader();
-        loader.parse(contents as ArrayBuffer, '', (gltf) => {
-          const newId = Date.now().toString();
-          gltf.scene.name = newId;
-          setImportedModels(prev => [...prev, { id: newId, scene: gltf.scene }]);
-          setSelectedId(newId);
-        });
-      }
-    };
-    reader.readAsArrayBuffer(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
+    if (!file) return;
+
+    try {
+      const gltf = await new GLTFLoader().parseAsync(await file.arrayBuffer(), '');
+      const newId = crypto.randomUUID();
+      gltf.scene.name = newId;
+      setImportedModels(prev => [...prev, { id: newId, scene: gltf.scene }]);
+      setSelectedId(newId);
+    } catch (err) {
+      console.error('Import failed:', err);
+      setErrorMsg(
+        `Could not load "${file.name}". Use a valid .glb file, or a .gltf with embedded resources.`
+      );
+    }
   };
 
   const selectedObject = objects.find(o => o.id === selectedId);
