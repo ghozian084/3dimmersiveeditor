@@ -7,11 +7,18 @@ const MAX_PARTS = 4;
 const SUB = ['₁', '₂', '₃', '₄'];
 
 /** Editor + step-by-step working for a compound (gabungan) solid. */
-export default function CompoundPanel({ parts, setParts }: { parts: Part[]; setParts: React.Dispatch<React.SetStateAction<Part[]>> }) {
+export default function CompoundPanel({
+  parts,
+  setParts,
+  explode,
+  setExplode,
+}: {
+  parts: Part[];
+  setParts: React.Dispatch<React.SetStateAction<Part[]>>;
+  explode: number;
+  setExplode: (v: number) => void;
+}) {
   const [addType, setAddType] = useState(PART_DEFS[0].id);
-  const result = useMemo(() => computeCompound(parts), [parts]);
-  const anyApprox = result.items.some((it) => it.V.approx || it.L.approx) || result.joins.some((j) => !Number.isInteger(j.area));
-
   const update = (uid: number, fn: (p: Part) => Part) => setParts((prev) => prev.map((p) => (p.uid === uid ? fn(p) : p)));
   const move = (i: number, dir: -1 | 1) =>
     setParts((prev) => {
@@ -24,6 +31,36 @@ export default function CompoundPanel({ parts, setParts }: { parts: Part[]; setP
 
   return (
     <div className="space-y-4">
+      {parts.length > 1 && (
+        <div className="rounded-xl bg-white/5 p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] uppercase tracking-wider text-slate-400">Pisahkan bangun</span>
+            <button
+              onClick={() => setExplode(explode > 0.5 ? 0 : 1)}
+              className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-400 text-slate-900"
+            >
+              {explode > 0.5 ? 'Satukan' : 'Pisahkan'}
+            </button>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={explode}
+            onChange={(e) => setExplode(parseFloat(e.target.value))}
+            className="w-full accent-amber-400"
+            aria-label="Pisahkan bangun"
+          />
+          {explode > 0.05 && (
+            <p className="text-xs text-amber-200 leading-relaxed">
+              Bidang kuning adalah bidang yang tadinya menempel. Ada di kedua bangun, makanya dikurangi 2 kali dari jumlah luas
+              permukaan.
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="space-y-2">
         <div className="text-[11px] uppercase tracking-wider text-slate-400">Susunan (bawah → atas)</div>
         {parts.map((part, i) => {
@@ -112,7 +149,23 @@ export default function CompoundPanel({ parts, setParts }: { parts: Part[]; setP
         )}
       </div>
 
-      {/* Volume */}
+      <CompoundWorking parts={parts} />
+
+      <p className="text-[11px] text-slate-400 leading-relaxed">
+        Satuan panjang dalam cm. Nilai dengan π dibulatkan 2 angka di belakang koma. Garis kuning putus-putus pada gambar
+        menandai bidang yang menempel.
+      </p>
+    </div>
+  );
+}
+
+/** Step-by-step volume and surface-area working for a stack of parts. */
+export function CompoundWorking({ parts, show = 'both' }: { parts: Part[]; show?: 'both' | 'volume' | 'luas' }) {
+  const result = useMemo(() => computeCompound(parts), [parts]);
+  const anyApprox = result.items.some((it) => it.V.approx || it.L.approx) || result.joins.some((j) => !Number.isInteger(j.area));
+  return (
+    <div className="space-y-4">
+      {show !== 'luas' && (
       <div className="rounded-xl bg-white/5 p-3 space-y-1 font-mono text-[12px]">
         <div className="font-sans text-[11px] uppercase tracking-wider text-slate-400 mb-1">Volume gabungan</div>
         {result.items.map((it, i) => (
@@ -128,8 +181,9 @@ export default function CompoundPanel({ parts, setParts }: { parts: Part[]; setP
           {anyApprox ? '≈' : '='} {fmt(result.volume)} cm³
         </div>
       </div>
+      )}
 
-      {/* Luas permukaan */}
+      {show !== 'volume' && (
       <div className="rounded-xl bg-white/5 p-3 space-y-1 font-mono text-[12px]">
         <div className="font-sans text-[11px] uppercase tracking-wider text-slate-400 mb-1">Luas permukaan gabungan</div>
         {result.items.map((it, i) => (
@@ -163,12 +217,7 @@ export default function CompoundPanel({ parts, setParts }: { parts: Part[]; setP
           {anyApprox ? '≈' : '='} {fmt(result.luas)} cm²
         </div>
       </div>
-
-      <p className="text-[11px] text-slate-400 leading-relaxed">
-        Satuan panjang dalam cm. Nilai dengan π dibulatkan 2 angka di belakang koma. Garis kuning putus-putus pada gambar
-        menandai bidang yang menempel.
-      </p>
+      )}
     </div>
   );
 }
-

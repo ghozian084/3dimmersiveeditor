@@ -11,6 +11,8 @@ import NetView from './learn/NetView';
 import CompoundView from './learn/CompoundView';
 import CompoundPanel from './learn/CompoundPanel';
 import { PRESETS, type Part } from './learn/compound';
+import PracticePanel from './learn/PracticePanel';
+import { generateQuestion, type Category } from './learn/practice';
 import { X, Hand, Loader2, Lock, Unlock, RotateCcw, ChevronDown, ChevronUp } from 'lucide-react';
 
 const HAND_MODEL_URL =
@@ -243,12 +245,13 @@ function analyseHand(lm: NormalizedLandmark[]) {
   return { pinch, fist, palm, pinchPoint };
 }
 
-type GestureMode = 'none' | 'follow' | 'pinch' | 'two' | 'fist';
+type GestureMode = 'none' | 'follow' | 'pinch' | 'two' | 'pull' | 'fist';
 
 const GESTURE_GUIDE: { mode: GestureMode; title: string; desc: string }[] = [
   { mode: 'follow', title: 'Telapak terbuka', desc: 'geser bangun ruang' },
   { mode: 'pinch', title: 'Jepit + geser', desc: 'putar untuk melihat sisi lain' },
   { mode: 'two', title: 'Dua tangan', desc: 'renggangkan untuk memperbesar' },
+  { mode: 'pull', title: 'Jepit dua tangan + tarik', desc: 'pisahkan bangun / buka jaring-jaring' },
   { mode: 'fist', title: 'Kepal sebentar', desc: 'kembalikan ke tengah' },
 ];
 
@@ -277,7 +280,14 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
   const [locked, setLocked] = useState(false);
   const [showHands, setShowHands] = useState(true);
   const [panelOpen, setPanelOpen] = useState(true);
-  const [view, setView] = useState<'single' | 'compound'>('single');
+  const [view, setView] = useState<'single' | 'compound' | 'practice'>('single');
+  const [practiceCategory, setPracticeCategory] = useState<Category | 'semua'>('semua');
+  const [question, setQuestion] = useState(() => generateQuestion('semua'));
+  // How far the compound parts are pulled apart: 0 = stacked, 1 = separated.
+  const [explode, setExplodeState] = useState(0);
+  const explodeRef = useRef(0);
+  explodeRef.current = explode;
+  const explodeAnim = useRef(0);
   const [compoundParts, setCompoundParts] = useState<Part[]>(() => PRESETS[0].parts());
   // Net (jaring-jaring) unfold progress: 0 = solid, 1 = flat.
   const [netP, setNetP] = useState(0);
@@ -290,8 +300,16 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
   const [handCount, setHandCount] = useState(0);
   const [gesture, setGesture] = useState<GestureMode>('none');
 
-  const def = view === 'single' ? SHAPES.find((s) => s.id === shapeId) : undefined;
-  const params = def ? paramsById[def.id] : null;
+  const practiceShape = view === 'practice' && question.display.kind === 'single' ? question.display : null;
+  const def =
+    view === 'single'
+      ? SHAPES.find((s) => s.id === shapeId)
+      : practiceShape
+        ? SHAPES.find((s) => s.id === practiceShape.shapeId)
+        : undefined;
+  const params = practiceShape ? practiceShape.params : def ? paramsById[def.id] : null;
+  const shownParts: Part[] | null =
+    view === 'compound' ? compoundParts : view === 'practice' && question.display.kind === 'compound' ? question.display.parts : null;
   const net = useMemo(() => (def && params ? netFor(def.id, params) : null), [def, params]);
 
   const lockedRef = useRef(locked);
@@ -365,9 +383,45 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
       targetRef.current.rotY = -0.6;
     }
     setNetP(0);
-  }, [shapeId, view]);
+  }, [shapeId, view, question.id]);
 
   useEffect(() => () => cancelAnimationFrame(netAnim.current), []);
+
+  const setExplodeDirect = useCallback((v: number) => {
+    cancelAnimationFrame(explodeAnim.current);
+    setExplodeState(v);
+  }, []);
+
+  const animateExplode = useCallback((to: number) => {
+    cancelAnimationFrame(explodeAnim.current);
+    const from = explodeRef.current;
+    const duration = 900 * Math.abs(to - from);
+    const start = performance.now();
+    const step = (now: number) => {
+      const k = duration ? Math.min(1, (now - start) / duration) : 1;
+      const eased = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+      setExplodeState(from + (to - from) * eased);
+      if (k < 1) explodeAnim.current = requestAnimationFrame(step);
+    };
+    explodeAnim.current = requestAnimationFrame(step);
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(explodeAnim.current), []);
+
+  const nextQuestion = useCallback((category: Category | 'semua') => {
+    setExplodeDirect(0);
+    setQuestion(generateQuestion(category));
+  }, [setExplodeDirect]);
+
+  /**
+   * What the "pinch with both hands and pull" gesture controls right now:
+   * separating a compound solid, or unfolding the current shape's net.
+   */
+  const pullRef = useRef<{ get: () => number; set: (v: number) => void } | null>(null);
+  pullRef.current = shownParts && shownParts.length > 1
+    ? { get: () => explodeRef.current, set: setExplodeDirect }
+    : net
+      ? { get: () => netPRef.current, set: setNetDirect }
+      : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -381,6 +435,7 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
     let grabPrev: { x: number; y: number } | null = null;
     let fistSince = 0;
     let fistFired = false;
+    let pullStart: { d: number; value: number } | null = null;
     // Smoothed palm positions cut down the jitter of raw landmarks.
     const smooth = new Map<number, THREE.Vector3>();
 
@@ -475,8 +530,23 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
         t.grabbing = false;
         grabPrev = null;
         fistSince = 0;
+      } else if (
+        analysed.length >= 2 &&
+        pullRef.current &&
+        // Start with both hands pinching; keep going while at least one still pinches.
+        (analysed[0].pinch && analysed[1].pinch || (pullStart && (analysed[0].pinch || analysed[1].pinch)))
+      ) {
+        mode = 'pull';
+        const [a, b] = [analysed[0], analysed[1]].map((h, i) => smoothed(20 + i, toWorld(h.pinchScreen.x, h.pinchScreen.y, W, H)));
+        const d = a.distanceTo(b);
+        if (!pullStart) pullStart = { d, value: pullRef.current.get() };
+        pullRef.current.set(THREE.MathUtils.clamp(pullStart.value + (d - pullStart.d) * 0.45, 0, 1));
+        t.grabbing = true;
+        grabPrev = null;
+        fistSince = 0;
       } else if (analysed.length >= 2) {
         mode = 'two';
+        pullStart = null;
         const [a, b] = [...analysed]
           .sort((h1, h2) => h1.palmScreen.x - h2.palmScreen.x)
           .map((h, i) => smoothed(i, toWorld(h.palmScreen.x, h.palmScreen.y, W, H)));
@@ -489,6 +559,7 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
       } else if (analysed.length === 1) {
         const h = analysed[0];
         t.rotZ = 0;
+        pullStart = null;
         if (h.pinch) {
           mode = 'pinch';
           const p = smoothed(9, toWorld(h.pinchScreen.x, h.pinchScreen.y, W, H));
@@ -524,6 +595,7 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
         t.rotZ = 0;
         grabPrev = null;
         fistSince = 0;
+        pullStart = null;
         smooth.clear();
       }
 
@@ -637,8 +709,8 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
         <directionalLight position={[3, 5, 4]} intensity={1.6} />
         <directionalLight position={[-4, -2, 2]} intensity={0.4} />
         <ControlledGroup targetRef={targetRef} autoRotate={autoRotate}>
-          {view === 'compound' ? (
-            <CompoundView parts={compoundParts} fitSize={FIT_SIZE} showLabels={options.labels} />
+          {shownParts ? (
+            <CompoundView parts={shownParts} fitSize={FIT_SIZE} showLabels={options.labels} explode={explode} />
           ) : def && params ? (
             net && netP > 0 ? (
               <NetView net={net} color={def.color} p={netP} showLabels={options.labels} fitSize={FIT_SIZE} />
@@ -695,16 +767,31 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
           className="w-full flex items-center justify-between px-4 py-3 text-left"
         >
           <span className="flex items-center gap-2 font-semibold">
-            <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: view === 'compound' ? '#facc15' : (def?.color ?? '#94a3b8') }} />
-            {view === 'compound' ? 'Bangun Ruang Gabungan' : (def?.name ?? 'Objek dari Editor')}
+            <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: view !== 'single' ? '#facc15' : (def?.color ?? '#94a3b8') }} />
+            {view === 'practice' ? 'Latihan Soal' : view === 'compound' ? 'Bangun Ruang Gabungan' : (def?.name ?? 'Objek dari Editor')}
           </span>
           {panelOpen ? <ChevronUp className="w-4 h-4 opacity-60" /> : <ChevronDown className="w-4 h-4 opacity-60" />}
         </button>
 
         {panelOpen && (
           <div className="px-4 pb-4 space-y-4 text-sm">
-            {view === 'compound' ? (
-              <CompoundPanel parts={compoundParts} setParts={setCompoundParts} />
+            {view === 'practice' ? (
+              <PracticePanel
+                question={question}
+                category={practiceCategory}
+                onCategory={(c) => {
+                  setPracticeCategory(c);
+                  nextQuestion(c);
+                }}
+                onNext={() => nextQuestion(practiceCategory)}
+              />
+            ) : view === 'compound' ? (
+              <CompoundPanel
+                parts={compoundParts}
+                setParts={setCompoundParts}
+                explode={explode}
+                setExplode={(v) => (v === 0 || v === 1 ? animateExplode(v) : setExplodeDirect(v))}
+              />
             ) : def && params && volume && luas ? (
               <>
                 <div className="grid grid-cols-3 gap-2 text-center">
@@ -839,6 +926,7 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
             [
               ['single', 'Bangun Ruang'],
               ['compound', 'Gabungan'],
+              ['practice', 'Latihan'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -846,6 +934,7 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
               onClick={() => {
                 setView(id);
                 setPanelOpen(true);
+                setExplodeDirect(0);
               }}
               className={`px-2.5 py-1 rounded-lg text-[13px] transition-colors ${
                 view === id ? 'bg-amber-400 text-slate-900 font-semibold' : 'text-slate-200 hover:bg-white/10'
@@ -859,7 +948,10 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
           PRESETS.map((preset) => (
             <button
               key={preset.name}
-              onClick={() => setCompoundParts(preset.parts())}
+              onClick={() => {
+                setExplodeDirect(0);
+                setCompoundParts(preset.parts());
+              }}
               className="px-2.5 py-1.5 rounded-xl text-[13px] hover:bg-white/10 text-slate-200"
             >
               {preset.name}

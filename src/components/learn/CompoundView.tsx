@@ -64,8 +64,32 @@ function PartMesh({ part, y }: { part: Part; y: number }) {
   );
 }
 
-/** Parts stacked bottom to top, centred, scaled to fit; touching faces are outlined. */
-export default function CompoundView({ parts, fitSize, showLabels }: { parts: Part[]; fitSize: number; showLabels: boolean }) {
+/** A filled, flat copy of a footprint, used to show the touching faces once the parts are pulled apart. */
+function FootprintFill({ f, y }: { f: Footprint; y: number }) {
+  if (!f) return null;
+  return (
+    <mesh position={[0, y, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3}>
+      {f.kind === 'rect' ? <planeGeometry args={[f.w, f.d]} /> : <circleGeometry args={[f.r, 64]} />}
+      <meshBasicMaterial color="#facc15" transparent opacity={0.45} side={THREE.DoubleSide} depthWrite={false} />
+    </mesh>
+  );
+}
+
+/**
+ * Parts stacked bottom to top, centred, scaled to fit; touching faces are outlined.
+ * `explode` (0..1) pulls the parts apart so the touching faces become visible on both parts.
+ */
+export default function CompoundView({
+  parts,
+  fitSize,
+  showLabels,
+  explode = 0,
+}: {
+  parts: Part[];
+  fitSize: number;
+  showLabels: boolean;
+  explode?: number;
+}) {
   const layout = useMemo(() => {
     let y = 0;
     let width = 0;
@@ -85,28 +109,48 @@ export default function CompoundView({ parts, fitSize, showLabels }: { parts: Pa
       if (overlapArea(top, bottom) <= 0) return [];
       // Outline the smaller of the two touching faces.
       const smaller = footprintArea(top) <= footprintArea(bottom) ? top : bottom;
-      return [footprintOutline(smaller, item.y)];
+      return [{ upper: i + 1, y: item.y, face: smaller }];
     });
     return { placed, joins, height: y, width };
   }, [parts]);
 
   if (parts.length === 0) return null;
-  const scale = fitSize / Math.max(layout.height, layout.width, 1);
+  const gap = explode * Math.max(layout.height, layout.width) * 0.3;
+  const totalHeight = layout.height + gap * (parts.length - 1);
+  const scale = fitSize / Math.max(totalHeight, layout.width, 1);
+  const separated = explode > 0.05;
 
   return (
     <group scale={scale}>
-      <group position={[0, -layout.height / 2, 0]}>
+      <group position={[0, -totalHeight / 2, 0]}>
         {layout.placed.map((item) => (
-          <PartMesh key={item.part.uid} part={item.part} y={item.y} />
+          <PartMesh key={item.part.uid} part={item.part} y={item.y + item.index * gap} />
         ))}
-        {layout.joins.map((pts, i) => (
-          <Line key={i} points={pts} color="#facc15" lineWidth={3} dashed dashSize={0.3} gapSize={0.15} transparent depthTest={false} renderOrder={3} />
-        ))}
+        {layout.joins.map((j) => {
+          // Before separating: one outline at the join. After: the face on top of the lower part and under the upper part.
+          const ys = separated ? [j.y + (j.upper - 1) * gap, j.y + j.upper * gap] : [j.y];
+          return ys.map((y, k) => (
+            <group key={`${j.upper}-${k}`}>
+              <Line
+                points={footprintOutline(j.face, y)}
+                color="#facc15"
+                lineWidth={3}
+                dashed={!separated}
+                dashSize={0.3}
+                gapSize={0.15}
+                transparent
+                depthTest={false}
+                renderOrder={3}
+              />
+              {separated && <FootprintFill f={j.face} y={y} />}
+            </group>
+          ));
+        })}
         {showLabels &&
           layout.placed.map((item) => (
             <Html
               key={item.part.uid}
-              position={[item.w / 2 + 0.4 / scale, item.y + item.h / 2, 0]}
+              position={[item.w / 2 + 0.4 / scale, item.y + item.index * gap + item.h / 2, 0]}
               center
               zIndexRange={[20, 0]}
               style={{ pointerEvents: 'none' }}
