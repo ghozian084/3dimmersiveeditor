@@ -5,7 +5,8 @@ import { XR, createXRStore, useXR, useXRHitTest } from '@react-three/xr';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { Box, Circle, Triangle, Cone, Move, RotateCcw, Maximize, Minimize, Download, Upload, Palette, Trash2, Glasses, Layers, SlidersHorizontal } from 'lucide-react';
+import { Box, Circle, Triangle, Cone, Move, RotateCcw, Maximize, Minimize, Download, Upload, Palette, Trash2, Glasses, Layers, SlidersHorizontal, ScanFace } from 'lucide-react';
+import HologramMode from './components/HologramMode';
 import { useStore } from 'zustand';
 
 const store = createXRStore({
@@ -208,6 +209,7 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSceneGraphOpen, setIsSceneGraphOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isHologram, setIsHologram] = useState(false);
   
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -343,6 +345,18 @@ export default function App() {
           <button onClick={toggleFullscreen} className="p-2 sm:px-3 sm:py-2 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-sm font-medium transition-colors" title="Toggle Fullscreen">
             {isFullscreen ? <Minimize className="w-4 h-4 sm:w-4 sm:h-4" /> : <Maximize className="w-4 h-4 sm:w-4 sm:h-4" />}
           </button>
+          <button
+            onClick={() => {
+              if (isAR) return;
+              setSelectedId(null);
+              setIsHologram(true);
+            }}
+            disabled={isAR}
+            className="flex items-center gap-1.5 sm:gap-2 p-2 sm:px-3 sm:py-2 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-400/30 rounded-lg text-xs sm:text-sm font-bold transition-colors disabled:opacity-40"
+            title="Hologram mode (webcam hand tracking)"
+          >
+            <ScanFace className="w-4 h-4" /> <span className="hidden sm:inline">Hologram</span>
+          </button>
           <button onClick={() => {
             if (isAR) {
               (window as any).currentXRSession?.end();
@@ -361,6 +375,14 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {isHologram && (
+        <HologramMode
+          objects={objects}
+          importedModels={importedModels}
+          onClose={() => setIsHologram(false)}
+        />
+      )}
 
       {errorMsg && (
         <div className="absolute top-20 left-1/2 -translate-x-1/2 bg-red-500/90 text-white px-6 py-3 rounded-xl shadow-2xl z-50 flex items-center gap-3 backdrop-blur-md border border-red-400/50">
