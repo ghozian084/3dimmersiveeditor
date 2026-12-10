@@ -5,6 +5,12 @@ import * as THREE from 'three';
 import { HandLandmarker, type NormalizedLandmark } from '@mediapipe/tasks-vision';
 import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
+import { SHAPES, defaultParams, fmt, type ShapeDef, type Params, type V3, type FormulaResult } from './learn/shapes';
+import { netFor } from './learn/nets';
+import NetView from './learn/NetView';
+import CompoundView from './learn/CompoundView';
+import CompoundPanel from './learn/CompoundPanel';
+import { PRESETS, type Part } from './learn/compound';
 import { X, Hand, Loader2, Lock, Unlock, RotateCcw, ChevronDown, ChevronUp } from 'lucide-react';
 
 const HAND_MODEL_URL =
@@ -24,251 +30,6 @@ const HAND_CONNECTIONS: [number, number][] = [
   [0, 17],
 ];
 
-// ---------------------------------------------------------------------------
-// Bangun ruang: data, geometry, and formulas
-// ---------------------------------------------------------------------------
-
-type V3 = [number, number, number];
-type Params = Record<string, number>;
-
-interface ParamDef {
-  key: string;
-  label: string;
-  min: number;
-  max: number;
-  def: number;
-}
-
-interface FormulaResult {
-  rumus: string;
-  substitusi: string;
-  hasil: string;
-}
-
-interface ShapeDef {
-  id: string;
-  name: string;
-  color: string;
-  flat: boolean;
-  params: ParamDef[];
-  unsur: { sisi: number; rusuk: number; titik: number };
-  geometry: (p: Params) => THREE.BufferGeometry;
-  vertices: (p: Params) => V3[];
-  /** Helper segments (height, radius, slant…), drawn dashed. */
-  helpers: (p: Params) => [V3, V3][];
-  labels: (p: Params) => { text: string; pos: V3 }[];
-  volume: (p: Params) => FormulaResult;
-  luas: (p: Params) => FormulaResult;
-}
-
-const fmt = (n: number) => n.toLocaleString('id-ID', { maximumFractionDigits: 2 });
-const piResult = (k: number, unit: string) => `${fmt(k)}π ≈ ${fmt(k * Math.PI)} ${unit}`;
-
-function boxCorners(w: number, h: number, d: number): V3[] {
-  const out: V3[] = [];
-  for (const x of [-w / 2, w / 2]) for (const y of [-h / 2, h / 2]) for (const z of [-d / 2, d / 2]) out.push([x, y, z]);
-  return out;
-}
-
-const SHAPES: ShapeDef[] = [
-  {
-    id: 'kubus',
-    name: 'Kubus',
-    color: '#60a5fa',
-    flat: true,
-    params: [{ key: 's', label: 'Panjang rusuk (s)', min: 1, max: 10, def: 4 }],
-    unsur: { sisi: 6, rusuk: 12, titik: 8 },
-    geometry: ({ s }) => new THREE.BoxGeometry(s, s, s),
-    vertices: ({ s }) => boxCorners(s, s, s),
-    helpers: () => [],
-    labels: ({ s }) => [
-      { text: `s = ${fmt(s)}`, pos: [0, -s / 2, s / 2] },
-      { text: `s = ${fmt(s)}`, pos: [s / 2, 0, s / 2] },
-    ],
-    volume: ({ s }) => ({ rumus: 'V = s × s × s', substitusi: `${fmt(s)} × ${fmt(s)} × ${fmt(s)}`, hasil: `${fmt(s ** 3)} cm³` }),
-    luas: ({ s }) => ({ rumus: 'L = 6 × s × s', substitusi: `6 × ${fmt(s)} × ${fmt(s)}`, hasil: `${fmt(6 * s * s)} cm²` }),
-  },
-  {
-    id: 'balok',
-    name: 'Balok',
-    color: '#34d399',
-    flat: true,
-    params: [
-      { key: 'p', label: 'Panjang (p)', min: 1, max: 10, def: 6 },
-      { key: 'l', label: 'Lebar (l)', min: 1, max: 10, def: 4 },
-      { key: 't', label: 'Tinggi (t)', min: 1, max: 10, def: 3 },
-    ],
-    unsur: { sisi: 6, rusuk: 12, titik: 8 },
-    geometry: ({ p, l, t }) => new THREE.BoxGeometry(p, t, l),
-    vertices: ({ p, l, t }) => boxCorners(p, t, l),
-    helpers: () => [],
-    labels: ({ p, l, t }) => [
-      { text: `p = ${fmt(p)}`, pos: [0, -t / 2, l / 2] },
-      { text: `l = ${fmt(l)}`, pos: [p / 2, -t / 2, 0] },
-      { text: `t = ${fmt(t)}`, pos: [p / 2, 0, l / 2] },
-    ],
-    volume: ({ p, l, t }) => ({ rumus: 'V = p × l × t', substitusi: `${fmt(p)} × ${fmt(l)} × ${fmt(t)}`, hasil: `${fmt(p * l * t)} cm³` }),
-    luas: ({ p, l, t }) => ({
-      rumus: 'L = 2 × (pl + pt + lt)',
-      substitusi: `2 × (${fmt(p * l)} + ${fmt(p * t)} + ${fmt(l * t)})`,
-      hasil: `${fmt(2 * (p * l + p * t + l * t))} cm²`,
-    }),
-  },
-  {
-    id: 'prisma',
-    name: 'Prisma Segitiga',
-    color: '#fbbf24',
-    flat: true,
-    params: [
-      { key: 'a', label: 'Alas segitiga (a)', min: 1, max: 10, def: 4 },
-      { key: 'b', label: 'Tinggi segitiga (b)', min: 1, max: 10, def: 3 },
-      { key: 't', label: 'Tinggi prisma (t)', min: 1, max: 10, def: 6 },
-    ],
-    unsur: { sisi: 5, rusuk: 9, titik: 6 },
-    // Right triangle (right angle at the back-left corner) standing upright.
-    geometry: ({ a, b, t }) => {
-      const shape = new THREE.Shape([
-        new THREE.Vector2(-a / 2, -b / 2),
-        new THREE.Vector2(a / 2, -b / 2),
-        new THREE.Vector2(-a / 2, b / 2),
-      ]);
-      const g = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
-      g.rotateX(-Math.PI / 2); // shape (x, y) -> (x, ·, -y), extrusion -> +y
-      g.translate(0, -t / 2, 0);
-      return g;
-    },
-    vertices: ({ a, b, t }) => {
-      const tri: [number, number][] = [[-a / 2, -b / 2], [a / 2, -b / 2], [-a / 2, b / 2]];
-      return [-t / 2, t / 2].flatMap((y) => tri.map(([x, sy]) => [x, y, -sy] as V3));
-    },
-    helpers: () => [],
-    labels: ({ a, b, t }) => [
-      { text: `a = ${fmt(a)}`, pos: [0, -t / 2, b / 2] },
-      { text: `b = ${fmt(b)}`, pos: [-a / 2, -t / 2, 0] },
-      { text: `t = ${fmt(t)}`, pos: [a / 2, 0, b / 2] },
-    ],
-    volume: ({ a, b, t }) => ({
-      rumus: 'V = (½ × a × b) × t',
-      substitusi: `(½ × ${fmt(a)} × ${fmt(b)}) × ${fmt(t)}`,
-      hasil: `${fmt(0.5 * a * b * t)} cm³`,
-    }),
-    luas: ({ a, b, t }) => {
-      const c = Math.hypot(a, b);
-      return {
-        rumus: 'L = 2 × (½ab) + (a + b + c) × t',
-        substitusi: `${fmt(a * b)} + (${fmt(a)} + ${fmt(b)} + ${fmt(c)}) × ${fmt(t)}`,
-        hasil: `${fmt(a * b + (a + b + c) * t)} cm²`,
-      };
-    },
-  },
-  {
-    id: 'limas',
-    name: 'Limas Segi Empat',
-    color: '#f87171',
-    flat: true,
-    params: [
-      { key: 's', label: 'Sisi alas (s)', min: 1, max: 10, def: 6 },
-      { key: 't', label: 'Tinggi limas (t)', min: 1, max: 10, def: 4 },
-    ],
-    unsur: { sisi: 5, rusuk: 8, titik: 5 },
-    geometry: ({ s, t }) => {
-      const g = new THREE.ConeGeometry(s / Math.SQRT2, t, 4, 1);
-      g.rotateY(Math.PI / 4);
-      return g;
-    },
-    vertices: ({ s, t }) => [
-      [-s / 2, -t / 2, -s / 2], [s / 2, -t / 2, -s / 2], [s / 2, -t / 2, s / 2], [-s / 2, -t / 2, s / 2], [0, t / 2, 0],
-    ],
-    helpers: ({ s, t }) => [
-      [[0, t / 2, 0], [0, -t / 2, 0]],
-      [[0, t / 2, 0], [0, -t / 2, s / 2]],
-    ],
-    labels: ({ s, t }) => [
-      { text: `s = ${fmt(s)}`, pos: [0, -t / 2, s / 2 + 0.01] },
-      { text: `t = ${fmt(t)}`, pos: [0, 0, 0] },
-    ],
-    volume: ({ s, t }) => ({
-      rumus: 'V = ⅓ × s × s × t',
-      substitusi: `⅓ × ${fmt(s)} × ${fmt(s)} × ${fmt(t)}`,
-      hasil: `${fmt((s * s * t) / 3)} cm³`,
-    }),
-    luas: ({ s, t }) => {
-      const ts = Math.hypot(t, s / 2);
-      return {
-        rumus: 'L = s² + 4 × (½ × s × tₛ)',
-        substitusi: `${fmt(s * s)} + 4 × (½ × ${fmt(s)} × ${fmt(ts)})`,
-        hasil: `${fmt(s * s + 2 * s * ts)} cm²`,
-      };
-    },
-  },
-  {
-    id: 'tabung',
-    name: 'Tabung',
-    color: '#a78bfa',
-    flat: false,
-    params: [
-      { key: 'r', label: 'Jari-jari (r)', min: 1, max: 6, def: 3 },
-      { key: 't', label: 'Tinggi (t)', min: 1, max: 10, def: 5 },
-    ],
-    unsur: { sisi: 3, rusuk: 2, titik: 0 },
-    geometry: ({ r, t }) => new THREE.CylinderGeometry(r, r, t, 64),
-    vertices: () => [],
-    helpers: ({ r, t }) => [
-      [[0, t / 2, 0], [r, t / 2, 0]],
-      [[0, t / 2, 0], [0, -t / 2, 0]],
-    ],
-    labels: ({ r, t }) => [
-      { text: `r = ${fmt(r)}`, pos: [r / 2, t / 2, 0] },
-      { text: `t = ${fmt(t)}`, pos: [0, 0, 0] },
-    ],
-    volume: ({ r, t }) => ({ rumus: 'V = π × r² × t', substitusi: `π × ${fmt(r)}² × ${fmt(t)}`, hasil: piResult(r * r * t, 'cm³') }),
-    luas: ({ r, t }) => ({ rumus: 'L = 2πr × (r + t)', substitusi: `2π × ${fmt(r)} × (${fmt(r)} + ${fmt(t)})`, hasil: piResult(2 * r * (r + t), 'cm²') }),
-  },
-  {
-    id: 'kerucut',
-    name: 'Kerucut',
-    color: '#f472b6',
-    flat: false,
-    params: [
-      { key: 'r', label: 'Jari-jari (r)', min: 1, max: 6, def: 3 },
-      { key: 't', label: 'Tinggi (t)', min: 1, max: 10, def: 4 },
-    ],
-    unsur: { sisi: 2, rusuk: 1, titik: 1 },
-    geometry: ({ r, t }) => new THREE.ConeGeometry(r, t, 64),
-    vertices: ({ t }) => [[0, t / 2, 0]],
-    helpers: ({ r, t }) => [
-      [[0, -t / 2, 0], [r, -t / 2, 0]],
-      [[0, t / 2, 0], [0, -t / 2, 0]],
-      [[0, t / 2, 0], [-r, -t / 2, 0]],
-    ],
-    labels: ({ r, t }) => [
-      { text: `r = ${fmt(r)}`, pos: [r / 2, -t / 2, 0] },
-      { text: `t = ${fmt(t)}`, pos: [0, 0, 0] },
-      { text: `s = ${fmt(Math.hypot(r, t))}`, pos: [-r / 2, 0, 0] },
-    ],
-    volume: ({ r, t }) => ({ rumus: 'V = ⅓ × π × r² × t', substitusi: `⅓ × π × ${fmt(r)}² × ${fmt(t)}`, hasil: piResult((r * r * t) / 3, 'cm³') }),
-    luas: ({ r, t }) => {
-      const s = Math.hypot(r, t);
-      return { rumus: 'L = πr × (r + s)', substitusi: `π × ${fmt(r)} × (${fmt(r)} + ${fmt(s)})`, hasil: piResult(r * (r + s), 'cm²') };
-    },
-  },
-  {
-    id: 'bola',
-    name: 'Bola',
-    color: '#22d3ee',
-    flat: false,
-    params: [{ key: 'r', label: 'Jari-jari (r)', min: 1, max: 6, def: 3 }],
-    unsur: { sisi: 1, rusuk: 0, titik: 0 },
-    geometry: ({ r }) => new THREE.SphereGeometry(r, 64, 48),
-    vertices: () => [[0, 0, 0]],
-    helpers: ({ r }) => [[[0, 0, 0], [r, 0, 0]]],
-    labels: ({ r }) => [{ text: `r = ${fmt(r)}`, pos: [r / 2, 0.02 * r, 0] }],
-    volume: ({ r }) => ({ rumus: 'V = ⁴⁄₃ × π × r³', substitusi: `⁴⁄₃ × π × ${fmt(r)}³`, hasil: piResult((4 / 3) * r ** 3, 'cm³') }),
-    luas: ({ r }) => ({ rumus: 'L = 4 × π × r²', substitusi: `4 × π × ${fmt(r)}²`, hasil: piResult(4 * r * r, 'cm²') }),
-  },
-];
-
-const defaultParams = (def: ShapeDef): Params => Object.fromEntries(def.params.map((p) => [p.key, p.def]));
 
 // ---------------------------------------------------------------------------
 // 3D view
@@ -420,6 +181,8 @@ interface Target {
   rotY: number;
   rotZ: number;
   grabbing: boolean;
+  /** Accumulated auto-rotation, kept here so a reset can clear it. */
+  autoSpin: number;
 }
 
 function ControlledGroup({
@@ -433,7 +196,6 @@ function ControlledGroup({
 }) {
   const rootRef = useRef<THREE.Group>(null);
   const spinRef = useRef<THREE.Group>(null);
-  const autoSpin = useRef(0);
 
   useFrame((_, delta) => {
     const root = rootRef.current;
@@ -446,9 +208,9 @@ function ControlledGroup({
     root.scale.setScalar(THREE.MathUtils.lerp(root.scale.x, t.scale, k));
     root.rotation.z = THREE.MathUtils.lerp(root.rotation.z, t.rotZ, k);
 
-    if (autoRotate && !t.grabbing) autoSpin.current += delta * 0.25;
+    if (autoRotate && !t.grabbing) t.autoSpin += delta * 0.25;
     spin.rotation.x = THREE.MathUtils.lerp(spin.rotation.x, t.rotX, k);
-    spin.rotation.y = THREE.MathUtils.lerp(spin.rotation.y, t.rotY + autoSpin.current, k);
+    spin.rotation.y = THREE.MathUtils.lerp(spin.rotation.y, t.rotY + t.autoSpin, k);
   });
 
   return (
@@ -515,14 +277,22 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
   const [locked, setLocked] = useState(false);
   const [showHands, setShowHands] = useState(true);
   const [panelOpen, setPanelOpen] = useState(true);
+  const [view, setView] = useState<'single' | 'compound'>('single');
+  const [compoundParts, setCompoundParts] = useState<Part[]>(() => PRESETS[0].parts());
+  // Net (jaring-jaring) unfold progress: 0 = solid, 1 = flat.
+  const [netP, setNetP] = useState(0);
+  const netPRef = useRef(0);
+  netPRef.current = netP;
+  const netAnim = useRef(0);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [handCount, setHandCount] = useState(0);
   const [gesture, setGesture] = useState<GestureMode>('none');
 
-  const def = SHAPES.find((s) => s.id === shapeId);
+  const def = view === 'single' ? SHAPES.find((s) => s.id === shapeId) : undefined;
   const params = def ? paramsById[def.id] : null;
+  const net = useMemo(() => (def && params ? netFor(def.id, params) : null), [def, params]);
 
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
@@ -536,6 +306,7 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
     rotY: -0.6,
     rotZ: 0,
     grabbing: false,
+    autoSpin: 0,
   });
 
   const resetView = useCallback(() => {
@@ -545,7 +316,58 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
     t.rotX = 0.45;
     t.rotY = -0.6;
     t.rotZ = 0;
+    t.autoSpin = 0;
   }, []);
+
+  /** Face the camera straight on, so the net is easy to read. */
+  const faceCamera = useCallback(() => {
+    const t = targetRef.current;
+    t.rotX = 0;
+    t.rotY = 0;
+    t.rotZ = 0;
+    t.autoSpin = 0;
+    setAutoRotate(false);
+  }, []);
+
+  const setNetDirect = useCallback(
+    (value: number) => {
+      cancelAnimationFrame(netAnim.current);
+      if (netPRef.current === 0 && value > 0) faceCamera();
+      setNetP(value);
+    },
+    [faceCamera]
+  );
+
+  const animateNet = useCallback(
+    (to: number) => {
+      cancelAnimationFrame(netAnim.current);
+      const from = netPRef.current;
+      if (from === 0 && to > 0) faceCamera();
+      const duration = 1600 * Math.abs(to - from);
+      const start = performance.now();
+      const step = (now: number) => {
+        const k = duration ? Math.min(1, (now - start) / duration) : 1;
+        const eased = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+        setNetP(from + (to - from) * eased);
+        if (k < 1) netAnim.current = requestAnimationFrame(step);
+      };
+      netAnim.current = requestAnimationFrame(step);
+    },
+    [faceCamera]
+  );
+
+  // A new shape (or mode) always starts folded.
+  useEffect(() => {
+    cancelAnimationFrame(netAnim.current);
+    if (netPRef.current > 0) {
+      // Leaving a flat net: go back to the angled 3D view.
+      targetRef.current.rotX = 0.45;
+      targetRef.current.rotY = -0.6;
+    }
+    setNetP(0);
+  }, [shapeId, view]);
+
+  useEffect(() => () => cancelAnimationFrame(netAnim.current), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -815,8 +637,14 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
         <directionalLight position={[3, 5, 4]} intensity={1.6} />
         <directionalLight position={[-4, -2, 2]} intensity={0.4} />
         <ControlledGroup targetRef={targetRef} autoRotate={autoRotate}>
-          {def && params ? (
-            <SolidShape def={def} params={params} options={options} />
+          {view === 'compound' ? (
+            <CompoundView parts={compoundParts} fitSize={FIT_SIZE} showLabels={options.labels} />
+          ) : def && params ? (
+            net && netP > 0 ? (
+              <NetView net={net} color={def.color} p={netP} showLabels={options.labels} fitSize={FIT_SIZE} />
+            ) : (
+              <SolidShape def={def} params={params} options={options} />
+            )
           ) : (
             <EditorScene objects={objects} importedModels={importedModels} />
           )}
@@ -867,15 +695,17 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
           className="w-full flex items-center justify-between px-4 py-3 text-left"
         >
           <span className="flex items-center gap-2 font-semibold">
-            <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: def?.color ?? '#94a3b8' }} />
-            {def?.name ?? 'Objek dari Editor'}
+            <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: view === 'compound' ? '#facc15' : (def?.color ?? '#94a3b8') }} />
+            {view === 'compound' ? 'Bangun Ruang Gabungan' : (def?.name ?? 'Objek dari Editor')}
           </span>
           {panelOpen ? <ChevronUp className="w-4 h-4 opacity-60" /> : <ChevronDown className="w-4 h-4 opacity-60" />}
         </button>
 
         {panelOpen && (
           <div className="px-4 pb-4 space-y-4 text-sm">
-            {def && params && volume && luas ? (
+            {view === 'compound' ? (
+              <CompoundPanel parts={compoundParts} setParts={setCompoundParts} />
+            ) : def && params && volume && luas ? (
               <>
                 <div className="grid grid-cols-3 gap-2 text-center">
                   {[
@@ -909,6 +739,51 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
                       />
                     </label>
                   ))}
+                </div>
+
+                <div className="rounded-xl bg-white/5 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] uppercase tracking-wider text-slate-400">Jaring-jaring</span>
+                    {net && (
+                      <button
+                        onClick={() => animateNet(netP > 0.5 ? 0 : 1)}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-900"
+                        style={{ backgroundColor: def.color }}
+                      >
+                        {netP > 0.5 ? 'Tegakkan' : 'Rebahkan'}
+                      </button>
+                    )}
+                  </div>
+                  {net ? (
+                    <>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={netP}
+                        onChange={(e) => setNetDirect(parseFloat(e.target.value))}
+                        className="w-full"
+                        style={{ accentColor: def.color }}
+                        aria-label="Buka jaring-jaring"
+                      />
+                      <div className="flex justify-between text-[11px] text-slate-400">
+                        <span>Bangun ruang</span>
+                        <span>{Math.round(netP * 100)}%</span>
+                        <span>Jaring-jaring</span>
+                      </div>
+                      {netP > 0.97 && (
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          Luas permukaan = jumlah luas semua bidang pada jaring-jaring. Coba jumlahkan label luas di gambar!
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      Bola tidak punya jaring-jaring: permukaannya melengkung ke segala arah, jadi tidak bisa dibuka menjadi
+                      bidang datar tanpa sobek atau berkerut.
+                    </p>
+                  )}
                 </div>
 
                 {[
@@ -958,8 +833,39 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
       </div>
 
       {/* Bottom: shape picker */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 w-max max-w-[calc(100vw-1.5rem)] flex flex-wrap justify-center gap-1 p-1.5 rounded-2xl bg-slate-900/80 backdrop-blur border border-white/10">
-        {SHAPES.map((s) => (
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 w-max max-w-[calc(100vw-1.5rem)] flex flex-wrap items-center justify-center gap-1 p-1.5 rounded-2xl bg-slate-900/80 backdrop-blur border border-white/10">
+        <div className="flex rounded-xl bg-white/10 p-0.5 mr-1">
+          {(
+            [
+              ['single', 'Bangun Ruang'],
+              ['compound', 'Gabungan'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => {
+                setView(id);
+                setPanelOpen(true);
+              }}
+              className={`px-2.5 py-1 rounded-lg text-[13px] transition-colors ${
+                view === id ? 'bg-amber-400 text-slate-900 font-semibold' : 'text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {view === 'compound' &&
+          PRESETS.map((preset) => (
+            <button
+              key={preset.name}
+              onClick={() => setCompoundParts(preset.parts())}
+              className="px-2.5 py-1.5 rounded-xl text-[13px] hover:bg-white/10 text-slate-200"
+            >
+              {preset.name}
+            </button>
+          ))}
+        {view === 'single' && SHAPES.map((s) => (
           <button
             key={s.id}
             onClick={() => setShapeId(s.id)}
@@ -971,7 +877,7 @@ export default function LearnMode({ objects, importedModels, onClose }: LearnMod
             {s.name}
           </button>
         ))}
-        {hasScene && (
+        {view === 'single' && hasScene && (
           <button
             onClick={() => setShapeId('editor')}
             className={`px-2.5 py-1.5 rounded-xl text-[13px] transition-colors ${
