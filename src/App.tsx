@@ -5,8 +5,8 @@ import { XR, createXRStore, useXR, useXRHitTest } from '@react-three/xr';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { Box, Circle, Triangle, Cone, Move, RotateCcw, Maximize, Minimize, Download, Upload, Palette, Trash2, Glasses, Layers, SlidersHorizontal, ScanFace } from 'lucide-react';
-import HologramMode from './components/HologramMode';
+import { Box, Circle, Triangle, Cone, Move, RotateCcw, Maximize, Minimize, Download, Upload, Palette, Trash2, Glasses, Layers, SlidersHorizontal, Hand } from 'lucide-react';
+import LearnMode from './components/LearnMode';
 import { useStore } from 'zustand';
 
 const store = createXRStore({
@@ -209,7 +209,7 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSceneGraphOpen, setIsSceneGraphOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isHologram, setIsHologram] = useState(false);
+  const [isLearnMode, setIsLearnMode] = useState(false);
   
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -349,13 +349,13 @@ export default function App() {
             onClick={() => {
               if (isAR) return;
               setSelectedId(null);
-              setIsHologram(true);
+              setIsLearnMode(true);
             }}
             disabled={isAR}
             className="flex items-center gap-1.5 sm:gap-2 p-2 sm:px-3 sm:py-2 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-400/30 rounded-lg text-xs sm:text-sm font-bold transition-colors disabled:opacity-40"
-            title="Hologram mode (webcam hand tracking)"
+            title="Belajar bangun ruang dengan gerakan tangan (kamera)"
           >
-            <ScanFace className="w-4 h-4" /> <span className="hidden sm:inline">Hologram</span>
+            <Hand className="w-4 h-4" /> <span className="hidden sm:inline">Belajar 3D</span>
           </button>
           <button onClick={() => {
             if (isAR) {
@@ -376,11 +376,11 @@ export default function App() {
         </div>
       </header>
 
-      {isHologram && (
-        <HologramMode
+      {isLearnMode && (
+        <LearnMode
           objects={objects}
           importedModels={importedModels}
-          onClose={() => setIsHologram(false)}
+          onClose={() => setIsLearnMode(false)}
         />
       )}
 
